@@ -6,7 +6,7 @@ import type { Product, User } from '../../types';
 import { requestJson } from '../../api';
 import { fetchJson, errorMessage } from '../../queries';
 import { levelStateOf, formatQuantity, balanceKnown } from '../../level';
-import { quantityText, money, shortDate, shortMonth, unitPriceText } from '../../money';
+import { quantityText, money, shortDate, shortMonth, toThousandths, unitPriceText, VAT_RATE_PERCENT, vatOf, withVat } from '../../money';
 import { StockBar, StockState } from '../ProductTable';
 import { EditProductModal } from './EditProductModal';
 
@@ -172,6 +172,11 @@ export function ProductDetailModal({ product, user, onClose, onRecord, onChange 
                             : 'None'}
                     </dd></div>
                 </dl>
+                {lp && <dl className="detail-meta vat-breakdown" aria-label="Last purchase VAT breakdown">
+                    <div><dt>Pre-tax price</dt><dd className="mono">{unitPriceText(lp.price)}</dd></div>
+                    <div><dt>VAT {String(VAT_RATE_PERCENT)}%</dt><dd className="mono">{unitPriceText(toThousandths(vatOf(lp.price)))}</dd></div>
+                    <div><dt>Price incl. VAT</dt><dd className="mono"><strong>{unitPriceText(toThousandths(withVat(lp.price)))}</strong></dd></div>
+                </dl>}
             </section>}
 
             {seesCosts && <section className="detail-section" aria-labelledby="detail-purchases">
@@ -184,21 +189,27 @@ export function ProductDetailModal({ product, user, onClose, onRecord, onChange 
                     : <>
                         <p>
                             {purchases.data.summary.purchases} {purchases.data.summary.purchases === 1 ? 'purchase' : 'purchases'}
-                            {' · '}{money(purchases.data.summary.amount)}
                             {purchases.data.summary.first_date && purchases.data.summary.last_date
                                 && <> · from {shortDate(purchases.data.summary.first_date)} to {shortDate(purchases.data.summary.last_date)}</>}
                         </p>
+                        <dl className="detail-meta vat-breakdown" aria-label="Purchases VAT breakdown">
+                            <div><dt>Subtotal (pre-tax)</dt><dd className="mono">{money(purchases.data.summary.amount)}</dd></div>
+                            <div><dt>VAT {String(VAT_RATE_PERCENT)}%</dt><dd className="mono">{money(vatOf(purchases.data.summary.amount))}</dd></div>
+                            <div><dt>Total incl. VAT</dt><dd className="mono"><strong>{money(withVat(purchases.data.summary.amount))}</strong></dd></div>
+                        </dl>
                         <div className="table-scroll">
                             <table className="detail-table">
                                 {/* "Quantity in the book" is in the unit it was bought in (rolls, kilos, boxes),
                                     which the book doesn't record and may differ from the catalog's. */}
-                                <thead><tr><th>Date</th><th>Supplier</th><th>Quantity in the book</th><th>Price</th><th>Amount</th></tr></thead>
+                                <thead><tr><th>Date</th><th>Supplier</th><th>Quantity in the book</th><th>Pre-tax price</th><th>Pre-tax amount</th><th>VAT {String(VAT_RATE_PERCENT)}%</th><th>Total</th></tr></thead>
                                 <tbody>{purchases.data.purchases.map(c => <tr key={c.id}>
                                     <td>{c.date ? shortDate(c.date) : shortMonth(c.period)}</td>
                                     <td>{c.supplier ?? '—'}</td>
                                     <td className="mono">{quantityText(c.quantity)}</td>
                                     <td className="mono">{unitPriceText(c.price)}</td>
                                     <td className="mono">{money(c.amount)}</td>
+                                    <td className="mono">{money(vatOf(c.amount))}</td>
+                                    <td className="mono">{money(withVat(c.amount))}</td>
                                 </tr>)}</tbody>
                             </table>
                         </div>

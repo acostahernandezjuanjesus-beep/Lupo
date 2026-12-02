@@ -9,8 +9,9 @@ Warehouse and tool-crib inventory control — Node.js/PostgreSQL API with a Reac
 - **Inventory & movements:** Stock balances, min/target levels, physical counts, stock-in/out/loan/return/adjustment tracking, audit history, and multi-code/alias lookup.
 - **Barcode & QR scanning:** Phone camera scanner (with automatic rear-lens switching) and USB HID reader support (including a standalone reader test page at `/reader.html`).
 - **Shop-floor material requests:** Operators request parts from the floor; storekeepers get live queue updates and optional Web Push alerts on phones/desktops.
-- **Requisitions:** Min-max reorder suggestions calculated from current balances, minimums, and target levels.
-- **Purchase books & suppliers:** Import monthly `.xlsx` purchase books (Spanish headers: `FECHA`, `FOLIO`, `MATERIAL`, `CANTIDAD`, `PRECIO`, `PROVEEDOR`), suggest catalog links, detect price spikes, and maintain a supplier directory with aliases, contacts, and tags.
+- **Requisitions:** Min-max reorder suggestions grouped by most-frequent supplier, with editable order quantities and typical purchase-history estimates.
+- **Sales material:** Track project/sales material by PO, supplier, work order, owner, and idle age, with peer transfer requests between sales reps.
+- **Purchase books & suppliers:** Import monthly `.xlsx` purchase books (Spanish headers: `FECHA`, `FOLIO`, `MATERIAL`, `CANTIDAD`, `PRECIO`, `PROVEEDOR`), search/suggest/discard catalog links, detect price spikes, and maintain a supplier directory with aliases, contacts, and tags.
 - **Invoices (Mexican CFDI 4.0):** Capture supplier invoices from CFDI XML, SAT QR codes, manual entry, or an optional vision-model paper reader (DeepSeek), with line-by-line stock reconciliation and automatic spend/project classification.
 - **Role-based access & diagnostics:** Scrypt password hashing, revocable server-side sessions, IP/account login throttling, credential audit log, system health diagnostics, and optional backup downloads.
 
@@ -80,7 +81,8 @@ SERVE_CLIENT=1 npm start
 |---|---|
 | `operator` | Browse inventory (without prices), scan codes, record outs/loans/returns, request materials, view own movements |
 | `storekeeper` | Full inventory edits & counts, floor request queue & push alerts, purchases, suppliers, invoices, requisitions |
-| `admin` | Everything in `storekeeper`, plus product code edits, supplier merge/archive/delete, user management, system status, backup downloads |
+| `sales` | Everything in `storekeeper`, plus the Sales Material module (PO/supplier/WO tracking and peer transfers) |
+| `admin` | Everything in `sales`, plus product code edits, supplier merge/archive/delete, user management, system status, backup downloads |
 | `technician` | Read-only system diagnostics, user list, and credential audit log (no inventory or pricing data) |
 
 ## Environment Variables

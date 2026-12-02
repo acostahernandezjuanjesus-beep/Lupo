@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Button, InlineLoading, InlineNotification, Search, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Tag, Tile, Toggle } from '@carbon/react';
 import { Add, ArrowDown, ArrowsVertical, ArrowUp, ChevronDown } from '@carbon/icons-react';
@@ -30,7 +31,9 @@ export function SuppliersScreen({ isAdmin }: { isAdmin: boolean }) {
     const [search, setSearch] = useState('');
     const [filter, setFilter] = useState<Filter>(null);
     const [sort, setSort] = useState<SupplierSort | null>(null);
-    const [selected, setSelected] = useState<string | null>(null);
+    // `?open=id:5` opens that supplier card directly (linked from Requisition).
+    const [params] = useSearchParams();
+    const [selected, setSelected] = useState<string | null>(params.get('open'));
     const [creating, setCreating] = useState(false);
     const [tagList, setTagList] = useState(false);
     const [notice, setNotice] = useState<string | null>(null);

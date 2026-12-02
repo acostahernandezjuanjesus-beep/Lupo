@@ -13,6 +13,11 @@ export type Suggestion = {
     order: number | null
     unit: string
     why: string
+    /** Editable suggested quantity: from target level, purchase median, or 0. */
+    suggested: number
+    source: 'level' | 'history' | 'none'
+    /** Most frequently bought catalog supplier; null if unlinked in purchase books. */
+    supplier: { id: number; name: string; purchases: number; last: string | null } | null
 }
 
 export type NoDataReason = 'no_stock_tracking' | 'not_counted' | 'no_minimum' | 'invalid_target'

@@ -111,7 +111,7 @@ module.exports = function createPush(pool, { send = webpush.sendNotification } =
         try {
             const { rows } = await pool.query(
                 `SELECT s.id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN users u ON u.id = s.user_id
-                  WHERE u.active AND u.role IN ('storekeeper', 'admin') AND s.user_id IS DISTINCT FROM $1`, [except]);
+                  WHERE u.active AND u.role IN ('storekeeper', 'sales', 'admin') AND s.user_id IS DISTINCT FROM $1`, [except]);
             if (rows.length === 0) return 0;
             const { public_key, private_key } = await vapidKeys(pool);
             const vapid = { subject: CONTACT(), publicKey: public_key, privateKey: private_key };

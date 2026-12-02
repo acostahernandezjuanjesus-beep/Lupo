@@ -66,7 +66,7 @@ const LIST = `
 // `notify` pushes to the storekeeper's phone (push.js). Optional: without it the request is saved anyway.
 module.exports = function createRequestsRoutes(pool, { notify = null } = {}) {
     const router = express.Router();
-    const seesAll = u => u.role === 'storekeeper' || u.role === 'admin';
+    const seesAll = u => u.role === 'storekeeper' || u.role === 'sales' || u.role === 'admin';
 
     router.get('/', async (req, res) => {
         try {

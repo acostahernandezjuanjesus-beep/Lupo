@@ -7,6 +7,7 @@ import {
 import { Camera, Close, ArrowRight, Add, Renew } from '@carbon/icons-react';
 import type { Product, ProductApi, User, UserListing } from '../types';
 import { toProduct, requestJson, ApiError, isAborted } from '../api';
+import { canStorekeep } from '../permissions';
 import { fetchJson } from '../queries';
 import {
     openCamera, countCameras, detectorAvailable, isRearCamera, listenUsbReader, readFromVideo,
@@ -151,7 +152,7 @@ export function ScanScreen({ user, onBack }: Props) {
     // the camera the read loop detects it every 330 ms; without this lock each detection reset the
     // direction and quantity while the storekeeper was filling them in.
     const currentCode = useRef<string | null>(null);
-    const canLink = user.role === 'storekeeper' || user.role === 'admin';
+    const canLink = canStorekeep(user.role);
 
     // Computed once on mount; it depends on nothing that changes, and setting state in an effect costs an extra render.
     const [support] = useState(() => ({

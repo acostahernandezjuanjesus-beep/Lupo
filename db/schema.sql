@@ -734,7 +734,7 @@ CREATE TABLE public.users (
     password_changed_at timestamp with time zone,
     temp_password_until timestamp with time zone,
     CONSTRAINT password_hash_format CHECK (((password_hash IS NULL) OR (password_hash ~~ 'scrypt$%'::text))),
-    CONSTRAINT users_role_check CHECK (((role)::text = ANY ((ARRAY['operator'::character varying, 'storekeeper'::character varying, 'admin'::character varying, 'technician'::character varying])::text[]))),
+    CONSTRAINT users_role_check CHECK (((role)::text = ANY ((ARRAY['operator'::character varying, 'storekeeper'::character varying, 'sales'::character varying, 'admin'::character varying, 'technician'::character varying])::text[]))),
     CONSTRAINT users_username_format CHECK ((username ~ '^[a-z0-9][a-z0-9._-]{1,29}$'::text))
 );
 
@@ -1125,3 +1125,70 @@ ALTER TABLE ONLY public.restock_requests
 
 ALTER TABLE ONLY public.restock_requests
     ADD CONSTRAINT restock_requests_requested_by_fkey FOREIGN KEY (requested_by) REFERENCES public.users(id);
+
+CREATE TABLE public.purchase_discards (
+    id               integer     GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    description_norm text        NOT NULL,
+    product_id       integer     REFERENCES public.products(id) ON DELETE CASCADE,
+    discarded_by     integer     REFERENCES public.users(id) ON DELETE SET NULL,
+    discarded_at     timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX purchase_discards_description_unique
+    ON public.purchase_discards (description_norm) WHERE product_id IS NULL;
+CREATE UNIQUE INDEX purchase_discards_pair_unique
+    ON public.purchase_discards (description_norm, product_id) WHERE product_id IS NOT NULL;
+
+COMMENT ON TABLE public.purchase_discards IS
+    'Bring-to-catalog decisions: product_id NULL = description is not brought into the catalog; non-null = that suggestion was rejected. Never modifies purchases.';
+
+CREATE TABLE public.sales_materials (
+    id                 integer       GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    description        text          NOT NULL CHECK (btrim(description) <> ''),
+    product_id         integer       REFERENCES public.products(id),
+    initial_quantity   numeric(12,3) NOT NULL CHECK (initial_quantity > 0),
+    available_quantity numeric(12,3) NOT NULL CHECK (available_quantity >= 0),
+    unit               text          NOT NULL DEFAULT 'piece' CHECK (btrim(unit) <> ''),
+    purchase_order     text,
+    supplier_id        integer       REFERENCES public.suppliers(id),
+    supplier_text      text,
+    work_order         text,
+    location           text,
+    owner_id           integer       NOT NULL REFERENCES public.users(id),
+    arrival_date       date          NOT NULL DEFAULT CURRENT_DATE,
+    last_used_at       timestamptz   NOT NULL DEFAULT now(),
+    status             text          NOT NULL DEFAULT 'available'
+                                     CHECK (status IN ('available', 'in_use', 'depleted', 'transferred')),
+    shareable          boolean       NOT NULL DEFAULT false,
+    notes              text,
+    created_by         integer       NOT NULL REFERENCES public.users(id),
+    created_at         timestamptz   NOT NULL DEFAULT now(),
+    updated_at         timestamptz   NOT NULL DEFAULT now()
+);
+
+CREATE INDEX sales_materials_owner_idx ON public.sales_materials (owner_id, status);
+CREATE INDEX sales_materials_wo_idx    ON public.sales_materials (work_order) WHERE work_order IS NOT NULL;
+CREATE INDEX sales_materials_po_idx    ON public.sales_materials (purchase_order) WHERE purchase_order IS NOT NULL;
+CREATE INDEX sales_materials_used_idx  ON public.sales_materials (last_used_at);
+
+CREATE TABLE public.sales_material_requests (
+    id                 integer       GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    material_id        integer       NOT NULL REFERENCES public.sales_materials(id) ON DELETE CASCADE,
+    requester_id       integer       NOT NULL REFERENCES public.users(id),
+    owner_id           integer       NOT NULL REFERENCES public.users(id),
+    requested_quantity numeric(12,3) NOT NULL CHECK (requested_quantity > 0),
+    target_work_order  text,
+    message            text,
+    status             text          NOT NULL DEFAULT 'pending'
+                                     CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
+    resolved_by        integer       REFERENCES public.users(id),
+    created_at         timestamptz   NOT NULL DEFAULT now(),
+    resolved_at        timestamptz
+);
+
+CREATE INDEX sales_material_req_status_idx    ON public.sales_material_requests (status, created_at DESC);
+CREATE INDEX sales_material_req_owner_idx     ON public.sales_material_requests (owner_id, status);
+CREATE INDEX sales_material_req_requester_idx ON public.sales_material_requests (requester_id, created_at DESC);
+
+COMMENT ON TABLE public.sales_materials IS 'Tracked material for Sales: PO, supplier, WO, owner, and idle time.';
+COMMENT ON TABLE public.sales_material_requests IS 'Peer transfer requests between sales team members for idle or shareable material.';

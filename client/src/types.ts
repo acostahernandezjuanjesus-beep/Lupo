@@ -20,6 +20,7 @@ export type ProductApi = {
     unit: string;
     location: string | null;
     minimum: string | null;
+    target_level?: string | null;
     category_id: number | null;
     count_pending: boolean;
     restock_control: 'calculated' | 'manual';
@@ -72,7 +73,7 @@ export type UserListing = {
     name: string;
 };
 
-export type Role = 'operator' | 'storekeeper' | 'admin' | 'technician';
+export type Role = 'operator' | 'storekeeper' | 'sales' | 'admin' | 'technician';
 
 /** Who I am, once signed in. */
 export type User = {

@@ -3,8 +3,9 @@ import type { User } from './types';
 import { InventoryScreen } from './components/inventory/InventoryScreen';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { Button, InlineLoading, Header, HeaderName, HeaderMenuButton, SideNav, SideNavItems, SideNavLink, Content, SkipToContent } from '@carbon/react';
-import { AddAlt, Asleep, Barcode, Catalog, Delivery, Home, Light, ListChecked, Logout, Password, Receipt, RecentlyViewed, ShoppingCart, SettingsView, UserMultiple, Notification as Bell } from '@carbon/icons-react';
+import { AddAlt, Asleep, Barcode, Box, Catalog, Delivery, Home, Light, ListChecked, Logout, Password, Receipt, RecentlyViewed, ShoppingCart, SettingsView, UserMultiple, Notification as Bell } from '@carbon/icons-react';
 import { useTheme } from './colorMode';
+import { ROLE_LABEL, isAdmin, isOperator, isTechnician, canStorekeep, canSalesMaterial } from './permissions';
 import { LoginScreen } from './components/LoginScreen';
 import { ChangePasswordScreen } from './components/ChangePasswordScreen';
 import { requestJson, setSessionLostHandler } from './api'
@@ -24,13 +25,14 @@ const InvoicesScreen = lazy(() => import('./components/InvoicesScreen').then(m =
 const RequisitionScreen = lazy(() => import('./components/RequisitionScreen').then(m => ({ default: m.RequisitionScreen })));
 const SuppliersScreen = lazy(() => import('./components/SuppliersScreen').then(m => ({ default: m.SuppliersScreen })));
 const PurchasesScreen = lazy(() => import('./components/PurchasesScreen').then(m => ({ default: m.PurchasesScreen })));
+const MaterialScreen = lazy(() => import('./components/MaterialScreen').then(m => ({ default: m.MaterialScreen })));
 const SystemScreen = lazy(() => import('./components/SystemScreen').then(m => ({ default: m.SystemScreen })));
 
 
 // What another device may have changed. Invalidated (not cleared): what's on screen is refetched now,
 // the rest is marked to refetch on visit.
 const REFRESH_MS = 20_000;
-const LIVE_KEYS = [['products'], ['movements'], ['summary'], ['requisition']] as const;
+const LIVE_KEYS = [['products'], ['movements'], ['summary'], ['requisition'], ['material']] as const;
 function refreshLive() {
     for (const queryKey of LIVE_KEYS) void queryClient.invalidateQueries({ queryKey });
 }
@@ -120,7 +122,7 @@ export default function App() {
 
     // The technician only sees system status (the server denies the rest too, see the technician
     // allow-list in auth.js). Own routes, so no "role !== 'operator'" rule below lets them through by default.
-    if (user.role === 'technician') {
+    if (isTechnician(user.role)) {
         return <Shell user={user} onSignOut={() => setUser(null)}>
             <Suspense fallback={<div className="page"><InlineLoading description="Loading screen…" /></div>}>
                 <Routes>
@@ -132,31 +134,34 @@ export default function App() {
         </Shell>;
     }
 
+    const withStoreroom = canStorekeep(user.role);
+    const withMaterial = canSalesMaterial(user.role);
+    const admin = isAdmin(user.role);
+
     return <Shell user={user} onSignOut={() => setUser(null)}>
         <Suspense fallback={<div className="page"><InlineLoading description="Loading screen…" /></div>}>
         <Routes>
             <Route path="/" element={<HomeScreen user={user} />} />
-            <Route path="/requests" element={user.role === 'operator' ? <Navigate to="/" replace /> : <section className="page"><RequestQueue empty /></section>} />
+            <Route path="/requests" element={withStoreroom ? <section className="page"><RequestQueue empty /></section> : <Navigate to="/" replace />} />
             <Route path="/inventory" element={<InventoryScreen user={user} />} />
+            <Route path="/material" element={withMaterial ? <MaterialScreen user={user} /> : <Navigate to="/inventory" replace />} />
             <Route path="/movements" element={<MovementLogScreen onBack={() => navigate('/inventory')} />} />
             <Route path="/movement" element={<MovementScreen user={user} onBack={() => navigate('/inventory')} />} />
             <Route path="/scan" element={<ScanScreen user={user} onBack={() => navigate('/inventory')} />} />
             {/* Routes are closed too: hiding the link doesn't stop someone typing the URL. The server
                 answers 403 anyway, but sending an operator to a screen that will fail is worse. */}
-            <Route path="/purchases" element={user.role === 'operator' ? <Navigate to="/inventory" replace /> : <PurchasesScreen isAdmin={user.role === 'admin'} />} />
-            <Route path="/requisition" element={user.role === 'operator' ? <Navigate to="/inventory" replace /> : <RequisitionScreen user={user} />} />
-            <Route path="/invoices" element={user.role === 'operator' ? <Navigate to="/inventory" replace /> : <InvoicesScreen />} />
-            <Route path="/suppliers" element={user.role === 'operator' ? <Navigate to="/inventory" replace /> : <SuppliersScreen isAdmin={user.role === 'admin'} />} />
+            <Route path="/purchases" element={withStoreroom ? <PurchasesScreen isAdmin={admin} /> : <Navigate to="/inventory" replace />} />
+            <Route path="/requisition" element={withStoreroom ? <RequisitionScreen user={user} /> : <Navigate to="/inventory" replace />} />
+            <Route path="/invoices" element={withStoreroom ? <InvoicesScreen /> : <Navigate to="/inventory" replace />} />
+            <Route path="/suppliers" element={withStoreroom ? <SuppliersScreen isAdmin={admin} /> : <Navigate to="/inventory" replace />} />
             <Route path="/password" element={<ChangePasswordScreen user={user} required={false} onDone={() => navigate('/')} />} />
-            <Route path="/system" element={user.role === 'admin' ? <SystemScreen canDownloadBackup /> : <Navigate to="/inventory" replace />} />
-            <Route path="/users" element={user.role === 'admin' ? <UsersScreen me={user} onBack={() => navigate('/inventory')} /> : <Navigate to="/inventory" replace />} />
+            <Route path="/system" element={admin ? <SystemScreen canDownloadBackup /> : <Navigate to="/inventory" replace />} />
+            <Route path="/users" element={admin ? <UsersScreen me={user} onBack={() => navigate('/inventory')} /> : <Navigate to="/inventory" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         </Suspense>
     </Shell>;
 }
-
-const ROLE_LABEL: Record<string, string> = { operator: 'Operator', storekeeper: 'Storekeeper', admin: 'Admin', technician: 'Technician' };
 
 /** "Ana Lopez" → "AL". Two letters: decoration, not an identifier. */
 const initials = (name: string) =>
@@ -166,20 +171,22 @@ function Shell({ user, onSignOut, children }: { user: User; onSignOut: () => voi
     const [open, setOpen] = useState(false);
     const { pathname } = useLocation();
     const { mode, toggle } = useTheme();
-    // The storeroom hears about a new request on any screen: the count and the alert live in the shell.
-    const seesRequests = user.role === 'storekeeper' || user.role === 'admin';
+    // Storeroom, sales, and admin hear about new requests on any screen: the count and alert live in the shell.
+    const seesRequests = canStorekeep(user.role);
+    const seesMaterial = canSalesMaterial(user.role);
     const requests = useRequests(seesRequests);
     useRequestAlert(seesRequests ? requests.data?.open : undefined);
     // Hiding a link doesn't hide the endpoint: role rules live on the server. This only avoids offering what would bounce.
-    const links = user.role === 'technician' ? [{ path: '/system', title: 'System', icon: SettingsView }] : [
+    const links = isTechnician(user.role) ? [{ path: '/system', title: 'System', icon: SettingsView }] : [
         { path: '/', title: 'Home', icon: Home },
         { path: '/inventory', title: 'Inventory', icon: Catalog },
+        ...(seesMaterial ? [{ path: '/material', title: 'Material', icon: Box }] : []),
         { path: '/movement', title: 'Record', icon: AddAlt },
         { path: '/scan', title: 'Scan', icon: Barcode },
-        { path: '/movements', title: user.role === 'operator' ? 'My movements' : 'Movements', icon: RecentlyViewed },
+        { path: '/movements', title: isOperator(user.role) ? 'My movements' : 'Movements', icon: RecentlyViewed },
         ...(seesRequests ? [{ path: '/requests', title: `Requests${requests.data?.open ? ` (${requests.data.open})` : ''}`, icon: Bell }] : []),
-        ...(user.role === 'operator' ? [] : [{ path: '/purchases', title: 'Purchases', icon: ShoppingCart }, { path: '/suppliers', title: 'Suppliers', icon: Delivery }, { path: '/invoices', title: 'Invoices', icon: Receipt }, { path: '/requisition', title: 'Requisition', icon: ListChecked }]),
-        ...(user.role === 'admin' ? [{ path: '/users', title: 'People', icon: UserMultiple }, { path: '/system', title: 'System', icon: SettingsView }] : []),
+        ...(seesRequests ? [{ path: '/purchases', title: 'Purchases', icon: ShoppingCart }, { path: '/suppliers', title: 'Suppliers', icon: Delivery }, { path: '/invoices', title: 'Invoices', icon: Receipt }, { path: '/requisition', title: 'Requisition', icon: ListChecked }] : []),
+        ...(isAdmin(user.role) ? [{ path: '/users', title: 'People', icon: UserMultiple }, { path: '/system', title: 'System', icon: SettingsView }] : []),
     ];
     async function signOut() {
         await signOutLocal();
