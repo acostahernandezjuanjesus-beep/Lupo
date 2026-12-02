@@ -34,7 +34,9 @@ const SESSION_HOURS = 12;
 const TEMP_PASSWORD_HOURS = 72;
 
 // `technician` is remote maintenance: only sees system status and the user audit log.
-const ROLES = ['operator', 'storekeeper', 'admin', 'technician'];
+const ROLES = ['operator', 'storekeeper', 'sales', 'admin', 'technician'];
+const STOREKEEPER_ROLES = ['storekeeper', 'sales', 'admin'];
+const SALES_ROLES = ['sales', 'admin'];
 
 /** Derives the password to `scrypt$N$r$p$salt$hash`. New salt every time. */
 async function hashPassword(password) {
@@ -355,5 +357,5 @@ module.exports = {
     randomPassword, failDelay, tokenOf, suggestedUsername, RE_USERNAME,
     openSession, changePassword, closeSession, userFromToken,
     requireSession, requireRole,
-    ROLES, WARN_THRESHOLD, SESSION_HOURS, TEMP_PASSWORD_HOURS, MIN_LENGTH,
+    ROLES, STOREKEEPER_ROLES, SALES_ROLES, WARN_THRESHOLD, SESSION_HOURS, TEMP_PASSWORD_HOURS, MIN_LENGTH,
 };

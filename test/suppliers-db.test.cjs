@@ -339,3 +339,17 @@ test('preset tags: they exist without anyone bringing them, the admin adds and r
     role = 'storekeeper';
     try { assert.equal((await call('/api/suppliers/tags', 'POST', { name: 'Another' })).status, 403); } finally { role = 'admin'; }
 });
+
+test('most purchased is ranked by purchase frequency, not spend; two lines on one folio count as one purchase', { skip }, async () => {
+    const p = await create('Frequency Inc');
+    const purchase = (date, folio, description, amount) => line('Frequency Inc', { supplierId: p.id, description, amount }).then(async id => {
+        await q('UPDATE purchases SET date = $2, folio = $3 WHERE id = $1', [id, date, folio]);
+    });
+    await purchase('2026-08-05', 'F1', 'WELDING MACHINE', 90000);
+    for (const [date, folio] of [['2026-08-06', 'F2'], ['2026-08-13', 'F3'], ['2026-08-20', 'F4'], ['2026-09-03', 'F5']]) await purchase(date, folio, 'SCREW', 10);
+    await purchase('2026-08-07', 'F6', 'TAPE', 20); await purchase('2026-08-07', 'F6', 'TAPE', 20); await purchase('2026-09-10', 'F7', 'TAPE', 20);
+    const list = (await call(`/api/suppliers/detail?id=${p.id}`)).body.top_purchased;
+    assert.deepEqual(list.map(m => [m.description, m.purchases, m.lines]), [['SCREW', 4, 4], ['TAPE', 2, 3], ['WELDING MACHINE', 1, 1]],
+        'the $90,000 machine ranks last: bought only once');
+    assert.equal(list[0].last_date, '2026-09-03');
+});

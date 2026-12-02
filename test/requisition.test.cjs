@@ -61,3 +61,30 @@ test('requisition: lists the urgent first and only counts the no-data ones, by r
     assert.deepEqual(r.summary, { order_now: 1, order_soon: 1, up_to_date: 1, no_data: { no_minimum: 1, not_counted: 2, no_stock_tracking: 1 } });
     assert.equal(r.order.length, 2, 'no-data products are not listed');
 });
+
+const { withSupplier } = require('../requisition');
+const row = (id, extra = {}) => ({ id, code: 'C' + id, name: 'P' + id, unit: 'piece', status: 'order_now', order: null, ...extra });
+const h = (product_id, supplier_id, supplier, purchases, last, median) => ({ product_id, supplier_id, supplier, purchases, last, median });
+
+test('withSupplier: picks the most frequently bought supplier, ties broken by most recent', () => {
+    const [a, b] = withSupplier([row(1), row(2)], [
+        h(1, 10, 'CHEAP', 6, '2026-09-01', 10), h(1, 11, 'EXPENSIVE', 1, '2026-10-01', 500),
+        h(2, 20, 'ONE', 3, '2026-08-01', 5), h(2, 21, 'TWO', 3, '2026-10-01', 5),
+    ]);
+    assert.equal(a.supplier.name, 'CHEAP'); assert.equal(a.supplier.purchases, 6);
+    assert.equal(b.supplier.name, 'TWO');
+});
+test('withSupplier: unlinked book text (null id) is not linked as a catalog supplier', () => {
+    const [a] = withSupplier([row(1)], [h(1, null, null, 9, '2026-09-01', 4)]);
+    assert.equal(a.supplier, null);
+    assert.equal(a.suggested, 4, 'typical quantity is still used');
+});
+test('withSupplier: quantity comes from target level, else purchase median, else 0', () => {
+    const [lvl, hist, whole, none] = withSupplier([row(1, { order: 50 }), row(2), row(3, { unit: 'piece' }), row(4)], [
+        h(1, 10, 'X', 2, '2026-09-01', 999), h(2, 10, 'X', 2, '2026-09-01', 12.5), h(3, 10, 'X', 2, '2026-09-01', 2.2),
+    ]);
+    assert.deepEqual([lvl.suggested, lvl.source], [50, 'level']);
+    assert.deepEqual([hist.suggested, hist.source], [13, 'history'], 'piece rounds up to whole');
+    assert.deepEqual([whole.suggested], [3]);
+    assert.deepEqual([none.suggested, none.source, none.supplier], [0, 'none', null]);
+});

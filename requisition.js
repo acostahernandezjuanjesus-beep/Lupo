@@ -83,4 +83,57 @@ function requisition(products) {
     return { order, summary };
 }
 
-module.exports = { suggestOrder, requisition, REORDER_MARGIN };
+/**
+ * Who to order from and how much, for each row in `requisition().order`:
+ * groups by the supplier most frequently bought from (distinct purchases = one folio on one day;
+ * ties broken by most recent) and proposes an editable order quantity.
+ *
+ * `suggested`:
+ *   - 'level':   target_level minus quantity on hand;
+ *   - 'history': no target level, so median quantity per purchase (marked as estimate);
+ *   - 'none':    nothing to compute from: 0, ready to type in.
+ */
+function withSupplier(order, history) {
+    const byProduct = new Map();
+    for (const h of history) {
+        if (!byProduct.has(h.product_id)) byProduct.set(h.product_id, []);
+        byProduct.get(h.product_id).push(h);
+    }
+    return order.map(s => {
+        const rows = byProduct.get(s.id) ?? [];
+        const best = rows.filter(f => f.supplier_id !== null)
+            .sort((a, b) => b.purchases - a.purchases || String(b.last).localeCompare(String(a.last)) || a.supplier.localeCompare(b.supplier))[0] ?? null;
+        const typical = (best ?? rows.slice().sort((a, b) => b.purchases - a.purchases)[0])?.median;
+        let suggested = 0, source = 'none';
+        if (s.order !== null) { suggested = s.order; source = 'level'; }
+        else if (typical !== undefined && typical !== null && Number(typical) > 0) {
+            suggested = WHOLE_UNITS.includes(s.unit) ? Math.ceil(Number(typical)) : Number(Number(typical).toFixed(3));
+            source = 'history';
+        }
+        return {
+            ...s,
+            suggested,
+            source,
+            supplier: best ? { id: best.supplier_id, name: best.supplier, purchases: best.purchases, last: best.last ?? null } : null,
+        };
+    });
+}
+
+/** Purchase history for `withSupplier`: one row per (product, supplier). */
+async function purchaseHistory(pool, ids) {
+    if (ids.length === 0) return [];
+    const { rows } = await pool.query(
+        `SELECT g.product_id, g.supplier_id, sp.name AS supplier, count(*)::int AS purchases,
+                to_char(max(g.date), 'YYYY-MM-DD') AS last,
+                percentile_cont(0.5) WITHIN GROUP (ORDER BY g.qty)::float8 AS median
+           FROM (SELECT pa.product_id, c.supplier_id, c.date, c.folio, sum(c.quantity) AS qty
+                   FROM product_aliases pa
+                   JOIN purchases c ON c.description_norm = pa.alias_norm AND c.type = 'purchase' AND c.quantity > 0
+                  WHERE pa.product_id = ANY($1::int[])
+                  GROUP BY pa.product_id, c.supplier_id, c.date, c.folio) g
+           LEFT JOIN suppliers sp ON sp.id = g.supplier_id
+          GROUP BY g.product_id, g.supplier_id, sp.name`, [ids]);
+    return rows;
+}
+
+module.exports = { suggestOrder, requisition, withSupplier, purchaseHistory, REORDER_MARGIN };

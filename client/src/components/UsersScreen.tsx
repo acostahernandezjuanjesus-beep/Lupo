@@ -4,6 +4,7 @@ import { Button, Tile, TextInput, Select, SelectItem, Table, TableHead, TableRow
 import type { AdminUser, AuditEntry, Role, User } from '../types';
 import { requestJson, ApiError } from '../api';
 import { fetchJson, errorMessage } from '../queries';
+import { ORDERED_ROLES as ROLES, ROLE_LABEL } from '../permissions';
 
 // Admin only. Exists so adding the intern who started on Monday doesn't need a terminal against the production database.
 
@@ -11,10 +12,6 @@ type Props = {
     me: User;
     onBack: () => void;
 };
-
-const ROLES: Role[] = ['operator', 'storekeeper', 'admin', 'technician'];
-
-const ROLE_LABEL: Record<Role, string> = { operator: 'Operator', storekeeper: 'Storekeeper', admin: 'Admin', technician: 'Technician' };
 
 /** "Test Storekeeper" → "test-storekeeper": the same the server does when no username is given. */
 const suggestedUsername = (name: string) =>

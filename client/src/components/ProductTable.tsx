@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import type { Product } from '../types';
 import { levelStateOf, formatQuantity, LEVEL_BACKGROUND } from '../level';
 import { stockLevel } from '../theme';
-import { shortDate, shortMonth, unitPriceText } from '../money';
+import { shortDate, shortMonth, toThousandths, unitPriceText, withVat } from '../money';
 import { StockCell, CountPanel } from './inventory/StockControl';
 import { useCount } from './inventory/useCount';
 
@@ -70,6 +70,7 @@ export function ProductTable({ products, selected, onSelect }: {
                         {hasPurchase && <TableCell className="purchase-cell">
                             {p.last_purchase
                                 ? <><span className="mono">{unitPriceText(p.last_purchase.price)}</span>
+                                    <span className="muted note-cell">pre-tax · <span className="mono">{unitPriceText(toThousandths(withVat(p.last_purchase.price)))}</span> incl. VAT</span>
                                     {/* No day in the book: show the book's month, it's all we know. */}
                                     <span className="muted note-cell">{p.last_purchase.date ? shortDate(p.last_purchase.date) : shortMonth(p.last_purchase.period)}</span></>
                                 // "No purchases" would claim it was never bought, but only some book lines are

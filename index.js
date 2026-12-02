@@ -2,6 +2,7 @@ const express = require('express');
 const auth = require('./auth');
 const { levelSql, LEVELS } = require('./stockLevels');
 const { suggest, linkCandidates: candidatesFor } = require('./suggestions');
+const { discardsOf, withSuggestions } = require('./discards');
 const { latestPurchases, priceChanges } = require('./recent');
 const { editProduct } = require('./productEdit');
 const { LoginLimiter } = require('./loginLimiter');
@@ -49,7 +50,7 @@ app.use('/api/admin', require('./admin')(pool));
 
 const PAGE_SIZE = 50;
 
-const ROLES_WITH_COST = ['storekeeper', 'admin'];
+const ROLES_WITH_COST = ['storekeeper', 'sales', 'admin'];
 const canSeePrice = user => ROLES_WITH_COST.includes(user?.role);
 
 // The price is OMITTED for roles that can't see it, not sent as null: null would mean "no price recorded".
@@ -324,7 +325,7 @@ async function insertUncounted(client, newProduct, control) {
 }
 
 // Creating a product changes the catalog for everyone: storekeeper or admin only.
-app.post('/api/products', withSession, withRole('storekeeper', 'admin'), async (req, res) => {
+app.post('/api/products', withSession, withRole('storekeeper', 'sales', 'admin'), async (req, res) => {
     // Express 5 leaves req.body undefined without a JSON body.
     const body = req.body ?? {};
     const newProduct = validateNewProduct(body);
@@ -459,7 +460,7 @@ function codeTaken(owner) {
 }
 
 // Linking changes the catalog for everyone, and a wrong link sends the next scan to the wrong product.
-app.post('/api/products/:id/codes', withSession, withRole('storekeeper', 'admin'), async (req, res) => {
+app.post('/api/products/:id/codes', withSession, withRole('storekeeper', 'sales', 'admin'), async (req, res) => {
     const productId = toPositiveInt(req.params.id);
     if (productId === null) {
         return res.status(400).json({ error: 'id must be a positive integer' });
@@ -516,7 +517,7 @@ app.post('/api/products/:id/codes', withSession, withRole('storekeeper', 'admin'
 
 // Creates a product from an unknown scanned code and links the code, in one transaction.
 // Uncounted, like the Purchases route: holding one doesn't say how many are on the shelf.
-app.post('/api/products/with-code', withSession, withRole('storekeeper', 'admin'), async (req, res) => {
+app.post('/api/products/with-code', withSession, withRole('storekeeper', 'sales', 'admin'), async (req, res) => {
     const body = req.body ?? {};
     const parsed = readBarcode(body.barcode, 'barcode');
     if (parsed.error) {
@@ -595,7 +596,7 @@ app.post('/api/products/with-code', withSession, withRole('storekeeper', 'admin'
 });
 
 // A wrong link is worse than none: it sends scans to the wrong product and the error spreads to the balances.
-app.delete('/api/products/:id/codes/:codeId', withSession, withRole('storekeeper', 'admin'), async (req, res) => {
+app.delete('/api/products/:id/codes/:codeId', withSession, withRole('storekeeper', 'sales', 'admin'), async (req, res) => {
     const productId = toPositiveInt(req.params.id);
     const codeId = toPositiveInt(req.params.codeId);
     if (productId === null || codeId === null) {
@@ -622,7 +623,7 @@ app.get('/api/users', withSession, async (req, res) => {
     try {
         const { rows } = await pool.query(
             `SELECT id, name FROM users
-              WHERE active AND password_hash IS NOT NULL AND role <> 'technician'   -- maintenance staff don't take material
+              WHERE active AND (role = 'operator' OR password_hash IS NOT NULL) AND role <> 'technician'
               ORDER BY name`
         );
         res.json(rows);
@@ -814,7 +815,7 @@ const MAX_CATEGORY_LENGTH = 50; // categories.name is varchar(50)
 const INVISIBLE_NAME_CHARS = /[\p{Cc}\p{Cf}⠀ㅤﾠ]/gu;
 const CATEGORY_LOCK_KEY = 'lupo.categories';
 
-app.post('/api/categories', withSession, withRole('storekeeper', 'admin'), async (req, res) => {
+app.post('/api/categories', withSession, withRole('storekeeper', 'sales', 'admin'), async (req, res) => {
     const body = req.body ?? {};
     // NFC so an accent typed as a separate mark equals the precomposed one; repeated/edge spaces don't count either.
     const name = typeof body.name === 'string'
@@ -880,7 +881,11 @@ app.get('/api/locations', withSession, async (req, res) => {
 // validating params so an operator can't even probe which filters exist. numerics go out as text so
 // big amounts don't lose cents as JS Numbers.
 
-const STOREKEEPER_ONLY = [withSession, withRole('storekeeper', 'admin')];
+const STOREKEEPER_ONLY = [withSession, withRole('storekeeper', 'sales', 'admin')];
+const SALES_ONLY = [withSession, withRole('sales', 'admin')];
+
+// Sales material (material.js). Sales and admin only: storekeepers and operators do not see this module.
+app.use('/api/material', ...SALES_ONLY, require('./material')(pool));
 
 // Invoices (accounts payable).
 app.use('/api/invoices', ...STOREKEEPER_ONLY, require('./invoices')(pool));
@@ -901,7 +906,10 @@ app.get('/api/requisition', ...STOREKEEPER_ONLY, async (req, res) => {
             `SELECT id, code, name, quantity::float8 AS quantity, unit, minimum::float8 AS minimum,
                     target_level::float8 AS target_level, count_pending, control_type
                FROM products`);
-        res.json(require('./requisition').requisition(rows));
+        const { requisition, withSupplier, purchaseHistory } = require('./requisition');
+        const r = requisition(rows);
+        const history = await purchaseHistory(pool, r.order.map(s => s.id));
+        res.json({ ...r, order: withSupplier(r.order, history) });
     } catch (err) {
         fail(req, res, err, 'Error computing the requisition');
     }
@@ -1351,9 +1359,18 @@ app.get('/api/purchases', ...STOREKEEPER_ONLY, async (req, res) => {
 
 // `with_suggestion` filters in SQL like `unlinked`; which groups have a suggestion is decided afterwards in JS
 // (suggestions.js), so that status fetches every unlinked group of the period and paginates here.
+// `discarded`: descriptions someone chose not to bring or whose suggestion was rejected (purchase_discards).
+const DISCARDED = `EXISTS (SELECT 1 FROM purchase_discards d WHERE d.description_norm = g.description_norm AND d.product_id IS NULL)`;
+const HAS_DISCARD = `description_norm IN (SELECT description_norm FROM purchase_discards)`;
 const GROUP_STATUSES = {
-    unlinked: 'alias_id IS NULL', linked: 'alias_id IS NOT NULL', all: null, with_suggestion: 'alias_id IS NULL',
+    unlinked: `alias_id IS NULL AND NOT ${DISCARDED}`, linked: 'alias_id IS NOT NULL', all: null,
+    with_suggestion: `alias_id IS NULL AND NOT ${DISCARDED}`, discarded: HAS_DISCARD,
 };
+
+// Search by name: all words, any order, up to 6 words of up to 40 characters.
+function searchWords(q) {
+    return String(q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 6).map(w => w.slice(0, 40));
+}
 
 const linkCandidates = () => candidatesFor(pool);
 
@@ -1376,7 +1393,7 @@ app.get('/api/purchases/recent', ...STOREKEEPER_ONLY, async (req, res) => {
 });
 
 app.get('/api/purchases/recurring', ...STOREKEEPER_ONLY, async (req, res) => {
-    const error = singleText(req.query, ['from', 'to', 'status', 'only_recurring', 'page']);
+    const error = singleText(req.query, ['from', 'to', 'status', 'only_recurring', 'page', 'q']);
     if (error) return res.status(400).json({ error });
     const period = readPeriod(req.query);
     if (period.error) return res.status(400).json({ error: period.error });
@@ -1395,6 +1412,11 @@ app.get('/api/purchases/recurring', ...STOREKEEPER_ONLY, async (req, res) => {
     if (GROUP_STATUSES[status.value]) groupFilters.push(`g.${GROUP_STATUSES[status.value]}`);
     if (onlyRecurring.value === 'true') {
         groupFilters.push(`g.purchases >= ${MIN_PURCHASES} AND g.months >= ${MIN_MONTHS}`);
+    }
+    // Search params go BEFORE page params (the last pair in `values` is LIMIT and OFFSET).
+    for (const w of searchWords(req.query.q)) {
+        values.push(`%${escapeLike(w)}%`);
+        groupFilters.push(`(f.description ILIKE $${values.length} ESCAPE '\\' OR g.description_norm ILIKE $${values.length} ESCAPE '\\')`);
     }
 
     try {
@@ -1468,7 +1490,8 @@ app.get('/api/purchases/recurring', ...STOREKEEPER_ONLY, async (req, res) => {
         // Only unlinked groups get a suggestion (a linked one already has its product).
         let { total, purchase_groups: groups } = rows[0];
         const candidates = groups.some(g => !g.product) ? await linkCandidates() : [];
-        groups = groups.map(g => ({ ...g, suggestion: g.product ? null : suggest(g.description_norm, candidates) }));
+        const discards = await discardsOf(pool, groups.map(g => g.description_norm));
+        groups = await withSuggestions(pool, groups, candidates, discards, suggest);
         if (withSuggestion) {
             const withOne = groups.filter(g => g.suggestion);
             total = withOne.length;
@@ -1712,6 +1735,47 @@ app.post('/api/purchases/bring', ...STOREKEEPER_ONLY, async (req, res) => {
         fail(req, res, err, 'Error bringing the item to the catalog');
     } finally {
         client.release();
+    }
+});
+
+// Discard in Bring-to-catalog. Without `product_id`: don't bring this description. With `product_id`: reject
+// that suggested product. Never touches purchases or catalog; reversible via DELETE below.
+app.post('/api/purchases/discards', ...STOREKEEPER_ONLY, async (req, res) => {
+    const body = req.body ?? {};
+    const description = readDescription(body.description);
+    if (description === null) return res.status(400).json({ error: 'description is required' });
+    let productId = null;
+    if (body.product_id !== undefined && body.product_id !== null) {
+        productId = toPositiveInt(body.product_id);
+        if (productId === null) return res.status(400).json({ error: 'product_id must be a positive integer' });
+    }
+    try {
+        const backing = await backingOf(pool, description);
+        if (backing.lines === 0) return res.status(404).json({ error: 'No purchase carries that description' });
+        await pool.query(
+            `INSERT INTO purchase_discards (description_norm, product_id, discarded_by)
+             VALUES (normalize_description($1), $2, $3)
+             ON CONFLICT DO NOTHING`, [description, productId, req.user.id]);
+        res.status(201).json({ discarded: true, product_id: productId });
+    } catch (err) {
+        if (err.code === '23503') return res.status(404).json({ error: 'That product does not exist' });
+        fail(req, res, err, 'Error discarding the description');
+    }
+});
+
+// Restore a discarded description: clears all its discards (both description-level and rejected suggestions).
+app.delete('/api/purchases/discards', ...STOREKEEPER_ONLY, async (req, res) => {
+    const error = singleText(req.query, ['description']);
+    if (error) return res.status(400).json({ error });
+    const description = readDescription(req.query.description);
+    if (description === null) return res.status(400).json({ error: 'description is required' });
+    try {
+        const { rowCount } = await pool.query(
+            'DELETE FROM purchase_discards WHERE description_norm = normalize_description($1)', [description]);
+        if (rowCount === 0) return res.status(404).json({ error: 'That description was not discarded' });
+        res.status(204).end();
+    } catch (err) {
+        fail(req, res, err, 'Error restoring the description');
     }
 });
 

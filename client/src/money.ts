@@ -23,6 +23,41 @@ export function unitPriceText(value: string | null): string {
     return thousandths ? `${money(value.slice(0, dot + 3))}${thousandths}` : money(value);
 }
 
+/** Standard VAT rate applied to pre-tax purchase book amounts (16%). */
+export const VAT_RATE_PERCENT = 16n;
+
+const MILLION = 1_000_000n;
+
+function toMillionths(value: string): bigint {
+    const negative = value.startsWith('-');
+    const [whole, fraction = ''] = value.replace(/^-/, '').split('.');
+    const m = BigInt(whole || '0') * MILLION + BigInt(fraction.padEnd(6, '0').slice(0, 6));
+    return negative ? -m : m;
+}
+
+function fromMillionths(m: bigint): string {
+    const a = m < 0n ? -m : m;
+    return `${m < 0n ? '-' : ''}${a / MILLION}.${String(a % MILLION).padStart(6, '0')}`;
+}
+
+/** VAT (16%) of a pre-tax amount as numeric text (6 decimals, rounded on display). */
+export function vatOf(value: string | null): string | null {
+    return value === null ? null : fromMillionths(toMillionths(value) * VAT_RATE_PERCENT / 100n);
+}
+
+/** Tax-included amount (x 1.16) as numeric text. */
+export function withVat(value: string | null): string | null {
+    return value === null ? null : fromMillionths(toMillionths(value) * (100n + VAT_RATE_PERCENT) / 100n);
+}
+
+/** Unit price rounded to thousandths (book precision), ready for `unitPriceText`. */
+export function toThousandths(value: string | null): string | null {
+    if (value === null) return null;
+    const m = toMillionths(value), sign = m < 0n ? -1n : 1n, a = m * sign;
+    const mil = (a + 500n) / 1000n;
+    return `${sign < 0n ? '-' : ''}${mil / 1000n}.${String(mil % 1000n).padStart(3, '0')}`;
+}
+
 /** A numeric text rounded to cents, no symbol ('0.258' → '0.26'). The catalog price column only takes 2 decimals. */
 export function toCents(value: string): string {
     const negative = value.startsWith('-');

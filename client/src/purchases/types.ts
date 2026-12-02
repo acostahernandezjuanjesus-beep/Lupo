@@ -75,7 +75,8 @@ export type SupplierDetail = {
     links: { purchases: number; invoices: number; movements: number } | null;
     lines: number; amount: string | null; first_date: string | null; last_date: string | null;
     latest: Omit<RecentPurchase, 'supplier'>[];
-    top_purchased: { description: string; lines: number; amount: string }[];
+    /** Ranked by frequency: `purchases` counts distinct date+folio purchases, not lines. */
+    top_purchased: { description: string; purchases: number; lines: number; last_date: string | null; amount: string }[];
 };
 
 /** Which supplier the book reader is limited to: by id if in the catalog, by exact text if not. */
@@ -164,7 +165,7 @@ export type LinesResponse = {
     lines: PurchaseLine[];
 };
 
-export type RecurringStatus = 'unlinked' | 'linked' | 'all' | 'with_suggestion';
+export type RecurringStatus = 'unlinked' | 'linked' | 'all' | 'with_suggestion' | 'discarded';
 
 /** Which product an unlinked description probably is. Only a proposal: nothing is linked without confirming. */
 export type LinkSuggestion = {
@@ -178,7 +179,12 @@ export type LinkSuggestion = {
     similarity: number;
     /** false = neither text has numbers: can't claim "same measurements". */
     has_numbers: boolean;
+    /** Most frequent suppliers of this product according to the books (up to 3). */
+    suppliers: { name: string; purchases: number }[];
 };
+
+/** What someone chose not to do with a description: exclude from catalog and/or reject specific product suggestions. */
+export type GroupDiscards = { all: boolean; products: { id: number; code: string; name: string }[] };
 
 export type RecurringGroup = {
     description_norm: string;
@@ -197,8 +203,10 @@ export type RecurringGroup = {
     /** Proposal derived from the history; null without enough evidence. */
     suggested: { daily_consumption: string; interval_days: string; minimum: string } | null;
     product: LinkedProduct | null;
-    /** Only in unlinked groups; null if none passes the guards. */
+    /** Only in unlinked groups; null if none passes the guards (or all were rejected). */
     suggestion: LinkSuggestion | null;
+    /** null if nothing was discarded for this description. */
+    discards: GroupDiscards | null;
 };
 
 export type RecurringResponse = {

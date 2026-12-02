@@ -128,6 +128,8 @@ body { margin: 0; font-family: 'IBM Plex Sans', sans-serif; background: var(--cd
 .product-row { cursor: pointer; }
 .catalog-table td { vertical-align: top; }
 .note-cell { display: block; font-size: .75rem; }
+.vat-breakdown { margin-block: .5rem; }
+.vat-breakdown dd strong { font-weight: 600; }
 .detail-section { padding-top: 1.5rem; border-top: 1px solid var(--cds-border-subtle-01); display: flex; flex-direction: column; gap: .75rem; }
 .detail-section h3 { font-size: 1rem; font-weight: 600; }
 .detail-stock { border-top: 0; padding-top: 0; }
@@ -327,8 +329,11 @@ body { margin: 0; font-family: 'IBM Plex Sans', sans-serif; background: var(--cd
     .import-confirm { inset-block-end: calc(4rem + env(safe-area-inset-bottom)); }
 }
 .app-sidenav .cds--side-nav__link-text { font-size: 1rem; }
-/* The menu is a column: links on top, footer (user, mode, Sign out) pinned to the bottom. */
-.app-sidenav.cds--side-nav { display: flex; flex-direction: column; }
+/* The menu is a column: links scroll internally on short laptop screens (720p/768p)
+   while the footer (user, mode, Sign out) stays pinned at the bottom without clipping. */
+.app-sidenav.cds--side-nav { display: flex; flex-direction: column; overflow: hidden; }
+.app-sidenav .cds--side-nav__items { flex: 1 1 auto; min-block-size: 0; overflow-y: auto; padding-block: .5rem; }
+.app-sidenav__footer { flex: none; }
 .app-sidenav__action.cds--btn { max-inline-size: none; inline-size: 100%; justify-content: space-between; }
 .header-user { padding: 0 1rem; font-size: .875rem; display: flex; align-items: center; }
 .secret { font-size: 1.75rem; overflow-wrap: anywhere; }

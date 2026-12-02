@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-    Button, ContentSwitcher, InlineLoading, InlineNotification, Modal, Switch, Tag, Tile, Toggle,
+    Button, ContentSwitcher, InlineLoading, InlineNotification, Modal, Search, Switch, Tag, Tile, Toggle,
 } from '@carbon/react';
 import type {
     RecurringStatus, RecurringGroup, Month, LinkResponse, RecurringResponse, LinkSuggestion,
@@ -26,6 +26,7 @@ const STATUSES: { value: RecurringStatus; text: string }[] = [
     { value: 'with_suggestion', text: 'With suggestion' },
     { value: 'linked', text: 'Linked' },
     { value: 'all', text: 'All' },
+    { value: 'discarded', text: 'Discarded' },
 ];
 
 /** Why that product is suggested, so a person can judge it: the compared text is in view. A suggestion without its why gets accepted blind. */
@@ -61,11 +62,16 @@ function countText(total: number, status: RecurringStatus, onlyRecurring: boolea
     const base = `${total} ${one ? 'description' : 'descriptions'}`;
     const which = status === 'unlinked' ? ' not linked'
         : status === 'with_suggestion' ? ' not linked, with a suggestion'
-            : status === 'linked' ? ' linked' : '';
+            : status === 'discarded' ? ' discarded'
+                : status === 'linked' ? ' linked' : '';
     return base + which + (onlyRecurring ? (one ? ' that meets the criterion' : ' that meet the criterion') : '');
 }
 
-function emptyText(status: RecurringStatus, onlyRecurring: boolean, months: number, minMonths: number | null) {
+function emptyText(status: RecurringStatus, onlyRecurring: boolean, months: number, minMonths: number | null, search: string) {
+    if (search !== '') {
+        return `No description matches "${search}"` + (onlyRecurring ? '. Turn off "Only recurring" or try fewer words.' : '. Try fewer words.');
+    }
+    if (status === 'discarded') return 'No discarded descriptions. Discarded items appear here and can be restored anytime.';
     // With fewer book months than the criterion asks, no description can be recurring. Saying
     // "none is unlinked" would be a reassuring zero that's false.
     if (onlyRecurring && minMonths !== null && months < minMonths) {
@@ -87,11 +93,16 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
     /** Distinct months with a book in the period; decides whether the recurrence criterion is reachable. */
     monthsWithBook: number;
 }) {
-    const period = `${from ?? ''}/${to ?? ''}`;
     const [status, setStatus] = useState<RecurringStatus>('unlinked');
     const [onlyRecurring, setOnlyRecurring] = useState(true);
-    // The page belongs to the period it was picked in: page 4 of one period means nothing in another.
-    // If the period changes from above it goes back to the first by derivation, with no effect to reset it.
+    const [searchText, setSearchText] = useState('');
+    const [search, setSearch] = useState('');
+    useEffect(() => {
+        const t = setTimeout(() => setSearch(searchText.trim()), 300);
+        return () => clearTimeout(t);
+    }, [searchText]);
+    // The page belongs to the period and search it was picked in; changing either resets to page 1.
+    const period = `${from ?? ''}/${to ?? ''}/${search}`;
     const [chosenPage, setChosenPage] = useState({ period, page: 1 });
     const page = chosenPage.period === period ? chosenPage.page : 1;
     // The server fixes the criterion and it doesn't change between queries; kept apart so it doesn't flicker on every filter change.
@@ -124,6 +135,7 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
     const params = new URLSearchParams({ status, only_recurring: String(onlyRecurring), page: String(page) });
     if (from) params.set('from', from);
     if (to) params.set('to', to);
+    if (search !== '') params.set('q', search);
 
     // Dropping the previous response when the filter or period changes avoids pinning its groups on
     // the new query: with another key, Query doesn't show it. When the same query repeats (after
@@ -131,12 +143,12 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
     // the list stays in view, without actions, while the new one arrives: no jumping, and keyboard
     // users keep focus in the pagination.
     const query = useQuery({
-        queryKey: ['purchases', 'recurring', { status, onlyRecurring, from, to, page }] as const,
+        queryKey: ['purchases', 'recurring', { status, onlyRecurring, from, to, page, q: search }] as const,
         queryFn: fetchJson<RecurringResponse>(`/api/purchases/recurring?${params}`),
         placeholderData: (previous, previousQuery) => {
             const before = previousQuery?.queryKey[2];
             return before && previous && !pageMissing(previous)
-                && before.status === status && before.onlyRecurring === onlyRecurring && before.from === from && before.to === to
+                && before.status === status && before.onlyRecurring === onlyRecurring && before.from === from && before.to === to && before.q === search
                 ? previous : undefined;
         },
     });
@@ -250,6 +262,48 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
         }
     }
 
+    const [discarding, setDiscarding] = useState<string | null>(null);
+    async function discard(g: RecurringGroup, product?: { id: number; code: string }) {
+        if (discarding !== null) return;
+        setDiscarding(g.description_norm);
+        try {
+            await requestJson<unknown>('/api/purchases/discards', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ description: g.description, ...(product ? { product_id: product.id } : {}) }),
+            });
+            returnFocus.current = null;
+            setNotice({
+                id: -(++suggestedNotices.current),
+                title: product ? `Won't suggest ${product.code}` : 'Description discarded',
+                detail: product
+                    ? `"${g.description}" remains unlinked without suggesting ${product.code}. Restore under "Discarded".`
+                    : `"${g.description}" removed from pending. Restore under "Discarded".`,
+            });
+            reloadPurchases();
+        } catch (e) {
+            setNotice({ id: -(++suggestedNotices.current), error: true, title: `Could not discard "${g.description}"`, detail: messageOf(e) });
+            if (e instanceof ApiError && e.status === 404) reloadPurchases();
+        } finally {
+            setDiscarding(null);
+        }
+    }
+    async function restore(g: RecurringGroup) {
+        if (discarding !== null) return;
+        setDiscarding(g.description_norm);
+        try {
+            await requestJson<null>(`/api/purchases/discards?description=${encodeURIComponent(g.description)}`, { method: 'DELETE' });
+            returnFocus.current = null;
+            setNotice({ id: -(++suggestedNotices.current), title: 'Restored to list', detail: `"${g.description}" is back under "Not linked".` });
+            reloadPurchases();
+        } catch (e) {
+            setNotice({ id: -(++suggestedNotices.current), error: true, title: `Could not restore "${g.description}"`, detail: messageOf(e) });
+            if (e instanceof ApiError && e.status === 404) reloadPurchases();
+        } finally {
+            setDiscarding(null);
+        }
+    }
+
     // After linking, the person is mid-list and the notice sits on top, out of view on a phone.
     // Stable so it only scrolls when a new notice appears (the `key` remounts it).
     const showNotice = useCallback((node: HTMLDivElement | null) => {
@@ -257,7 +311,7 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
         node?.focus({ preventScroll: true });
     }, []);
 
-    const busy = loading || removing || linkingSuggested !== null;
+    const busy = loading || removing || linkingSuggested !== null || discarding !== null;
 
     return <section className="bring stack">
         {notice && <div key={notice.id} ref={showNotice} tabIndex={-1} className="bring-notice">
@@ -266,6 +320,8 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
         </div>}
 
         <Tile className="panel stack">
+            <Search id="bring-search" size="lg" labelText="Search by name" closeButtonLabelText="Clear search"
+                placeholder="Search by name: disc, nozzle, glove…" value={searchText} onChange={e => setSearchText(e.target.value)} />
             <div className="bring-filters">
                 <div className="bring-filter">
                     <span className="cds--label" id="bring-status-label">Show</span>
@@ -293,7 +349,7 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
             <p><strong>{countText(data.total, status, onlyRecurring)}</strong>
                 {data.pages > 1 && <span className="muted"> · page {page} of {data.pages}</span>}</p>
 
-            {data.groups.length === 0 && <p className="muted">{emptyText(status, onlyRecurring, monthsWithBook, criteria?.min_months ?? null)}</p>}
+            {data.groups.length === 0 && <p className="muted">{emptyText(status, onlyRecurring, monthsWithBook, criteria?.min_months ?? null, search)}</p>}
 
             {data.groups.length > 0 && <ul className="bring-list" aria-busy={loading}>
                 {data.groups.map(g => <li key={g.description_norm} className="bring-group">
@@ -320,6 +376,17 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
                         {!g.product && g.suggestion && <div className="bring-suggestion">
                             <p>Suggested: <span className="mono">{g.suggestion.product.code}</span> — {g.suggestion.product.name}</p>
                             <p className="muted">{reasonOf(g.suggestion)}</p>
+                            <p className="bring-suggestion__supplier">
+                                <span className="muted">Bought from: </span>
+                                {g.suggestion.suppliers.length > 0
+                                    ? g.suggestion.suppliers.map(v => `${v.name} (${v.purchases} ${v.purchases === 1 ? 'purchase' : 'purchases'})`).join(' · ')
+                                    : <span className="muted">no linked supplier yet</span>}
+                            </p>
+                        </div>}
+                        {g.discards && <div className="bring-link">
+                            {g.discards.all && <p>Discarded: excluded from catalog.</p>}
+                            {g.discards.products.length > 0 && <p className="muted">
+                                Rejected: {g.discards.products.map(x => `${x.code} — ${x.name}`).join(' · ')}.</p>}
                         </div>}
                     </div>
                     <div className="bring-group__actions">
@@ -327,15 +394,20 @@ export function BringToCatalog({ from, to, monthsWithBook }: {
                         {g.product
                             ? <Button kind="tertiary" disabled={busy} onClick={() => open(() => { setRemoveError(null); setToRemove(g); })}>
                                 Remove link</Button>
-                            : <>
-                                {g.suggestion && <Button disabled={busy} onClick={() => { void linkSuggested(g); }}>
-                                    {linkingSuggested === g.description_norm ? 'Linking…' : `Link to ${g.suggestion.product.code}`}</Button>}
-                                {/* With a suggestion, bring stays as the other option: another
-                                    product, or create one if the suggestion was wrong. */}
-                                <Button kind={g.suggestion ? 'tertiary' : 'primary'} disabled={busy}
-                                    onClick={() => open(() => setToBring(g))}>
-                                    {g.suggestion ? 'Other product or new' : 'Bring to catalog'}</Button>
-                            </>}
+                            : status === 'discarded'
+                                ? <Button kind="tertiary" disabled={busy} onClick={() => { void restore(g); }}>
+                                    {discarding === g.description_norm ? 'Restoring…' : 'Restore to list'}</Button>
+                                : <>
+                                    {g.suggestion && <Button disabled={busy} onClick={() => { void linkSuggested(g); }}>
+                                        {linkingSuggested === g.description_norm ? 'Linking…' : `Link to ${g.suggestion.product.code}`}</Button>}
+                                    {/* With a suggestion, bring stays as the other option: another
+                                        product, or create one if the suggestion was wrong. */}
+                                    <Button kind={g.suggestion ? 'tertiary' : 'primary'} disabled={busy}
+                                        onClick={() => open(() => setToBring(g))}>
+                                        {g.suggestion ? 'Other product or new' : 'Bring to catalog'}</Button>
+                                    <Button kind="ghost" disabled={busy} onClick={() => { void discard(g); }}>
+                                        {discarding === g.description_norm ? 'Discarding…' : 'Discard'}</Button>
+                                </>}
                     </div>
                 </li>)}
             </ul>}

@@ -290,10 +290,13 @@ module.exports = function createSuppliersRoutes(pool) {
             const { rows: dated } = await pool.query(`
                 SELECT c.id, c.date::text AS date, c.folio, c.amount::text AS amount, NULL AS supplier
                   FROM purchases c WHERE c.type = 'purchase' AND c.date IS NOT NULL AND ${who}`, [value]);
+            // Most-purchased is ranked by purchase frequency (distinct date+folio), not by total spend.
             const { rows: topPurchased } = await pool.query(`
-                SELECT min(c.description) AS description, count(*)::int AS lines, sum(c.amount)::text AS amount
+                SELECT min(c.description) AS description,
+                       count(DISTINCT (c.date, c.folio))::int AS purchases, count(*)::int AS lines,
+                       to_char(max(c.date), 'YYYY-MM-DD') AS last_date, sum(c.amount)::text AS amount
                   FROM purchases c WHERE c.type = 'purchase' AND c.amount IS NOT NULL AND ${who}
-                 GROUP BY c.description_norm ORDER BY sum(c.amount) DESC, min(c.description) LIMIT 5`, [value]);
+                 GROUP BY c.description_norm ORDER BY count(DISTINCT (c.date, c.folio)) DESC, max(c.date) DESC NULLS LAST, min(c.description) LIMIT 8`, [value]);
 
             res.json({
                 ...t, card, aliases, contacts, links,

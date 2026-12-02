@@ -21,7 +21,7 @@ async function setup(t, role, { suppliers = [], noSupplier = { lines: 0, amount:
             { id: 2, date: '2026-10-12', folio: 'A1', amount: '50.00', supplier: null },
             { id: 3, date: '2026-08-03', folio: 'B2', amount: '150.00', supplier: null },
         ] };
-        if (/GROUP BY c\.description_norm/.test(sql)) return { rows: [{ description: 'DISCO', lines: 2, amount: '250.00' }] };
+        if (/GROUP BY c\.description_norm/.test(sql)) return { rows: [{ description: 'DISCO', purchases: 2, lines: 2, last_date: '2026-10-12', amount: '250.00' }] };
         if (/FROM purchases c\s+JOIN purchase_books|WITH twins/.test(sql)) return { rows: [{ total: 0, detail: [] }] };
         return { rows: [], rowCount: 0 };
     };
@@ -158,7 +158,7 @@ test('detail of a catalog one: its card, its equivalences and what is linked; a 
         { date: '2026-10-12', folio: 'A1', lines: 2, amount: '150.00' },
         { date: '2026-08-03', folio: 'B2', lines: 1, amount: '150.00' },
     ]);
-    assert.equal(body.top_purchased[0].description, 'DISCO');
+    assert.deepEqual(body.top_purchased[0], { description: 'DISCO', purchases: 2, lines: 2, last_date: '2026-10-12', amount: '250.00' });
 });
 
 test('a hand-made supplier with no purchases does have a detail; a missing one is 404; so is a written-only one with no lines', async t => {

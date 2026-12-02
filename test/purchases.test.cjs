@@ -120,6 +120,7 @@ async function environment(t, options = {}) {
     const categories = [4];
     const aliases = [{ id: 12, product_id: 2, alias: 'DISCO DE CORTE 4 1/2', origin: 'manual', created_by: null }];
     let nextAlias = 100, nextProduct = 700;
+    const discards = options.discards ?? [];
     // What was inserted inside the open transaction, so it can be rolled back.
     let transaction = null;
     const released = { n: 0 };
@@ -164,6 +165,35 @@ async function environment(t, options = {}) {
         }
         if (/AS purchase_groups/.test(sql)) {
             return { rows: [{ total: reading.total, purchase_groups: page(structuredClone(reading.groups)) }] };
+        }
+
+        // --- Bring-to-catalog discards ----------------------------------
+        if (/FROM purchase_discards d\s+LEFT JOIN products p/.test(sql)) {
+            const rows = discards.filter(d => args[0].includes(d.description_norm)).map(d => {
+                const p = products.find(x => x.id === d.product_id);
+                return { description_norm: d.description_norm, product_id: d.product_id, code: p?.code ?? null, name: p?.name ?? null };
+            });
+            return { rows };
+        }
+        if (/FROM product_aliases pa\s+JOIN purchases c/.test(sql)) {
+            const rows = Object.entries(options.suppliersOf ?? {}).filter(([id]) => args[0].includes(Number(id)))
+                .flatMap(([id, list]) => list.map(l => ({ product_id: Number(id), name: l.name, purchases: l.purchases, last_date: '2026-08-01' })));
+            return { rows };
+        }
+        if (/INSERT INTO purchase_discards/.test(sql)) {
+            const [description, productId, by] = args;
+            const norm = normalize(description);
+            if (!discards.some(d => d.description_norm === norm && d.product_id === productId)) {
+                if (productId !== null && !products.some(p => p.id === productId)) throw Object.assign(new Error('fk'), { code: '23503' });
+                discards.push({ description_norm: norm, product_id: productId, by });
+            }
+            return { rows: [] };
+        }
+        if (/DELETE FROM purchase_discards WHERE description_norm = normalize_description\(\$1\)/.test(sql)) {
+            const norm = normalize(args[0]);
+            const before = discards.length;
+            for (let i = discards.length - 1; i >= 0; i--) if (discards[i].description_norm === norm) discards.splice(i, 1);
+            return { rows: [], rowCount: before - discards.length };
         }
 
         // --- Link, bring, unlink ----------------------------------------
@@ -253,7 +283,7 @@ async function environment(t, options = {}) {
     }
     const post = (route, body) => request(route, { method: 'POST', body });
     const sqls = () => queries.map(q => q.sql);
-    return { request, post, queries, sqls, products, aliases, released, url };
+    return { request, post, queries, sqls, products, aliases, discards, released, url };
 }
 
 // Pulls the twins CTE out to check it does not depend on the period.
@@ -618,13 +648,13 @@ test('recurring: unlinked and recurring only by default, with the criteria visib
     // Neither resembles anything in the fake catalog: no suggestion.
     assert.deepEqual(r.body, {
         total: 2, page: 1, pages: 1, criteria: { min_purchases: 3, min_months: 3 },
-        groups: data.groups.map(g => ({ ...g, suggestion: null })),
+        groups: data.groups.map(g => ({ ...g, suggestion: null, discards: null })),
     });
     const { sql, args } = e.queries[0];
     assert.deepEqual(args, [50, 0]);
     // Purchases only: no-amount rows and notes do not say how much was bought.
     assert.match(sql, /WHERE c\.type = 'purchase'/);
-    assert.match(sql, /WHERE g\.alias_id IS NULL AND g\.purchases >= 3 AND g\.months >= 3/);
+    assert.match(sql, /WHERE g\.alias_id IS NULL AND NOT EXISTS .*purchase_discards.* AND g\.purchases >= 3 AND g\.months >= 3/);
     assert.match(sql, /count\(DISTINCT period\)::int AS months/);
     assert.match(sql, /\(g\.purchases >= 3 AND g\.months >= 3\) AS recurring/);
     assert.match(sql, /ORDER BY amount DESC NULLS LAST, purchases DESC, description, description_norm\s+LIMIT \$1 OFFSET \$2/);

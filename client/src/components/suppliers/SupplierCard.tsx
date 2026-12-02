@@ -138,10 +138,13 @@ export function SupplierCard({ supplier, active, knownTags, isAdmin, onNotice, o
             </div>
 
             {d.top_purchased.length > 0 && <div className="sheet-section">
-                <h3>Most purchased from it</h3>
+                <h3>Most purchased</h3>
                 <ul>{d.top_purchased.map(m => <li key={m.description} className="flex items-start justify-between gap-4 border-b border-border py-2 text-sm">
                     <span className="min-w-0 break-words">{m.description}</span>
-                    <span className="mono flex-none whitespace-nowrap">{money(m.amount)}</span>
+                    <span className="flex-none text-right whitespace-nowrap">
+                        <strong>{m.purchases} {m.purchases === 1 ? 'purchase' : 'purchases'}</strong>
+                        {m.last_date && <span className="muted block">last: {shortDate(m.last_date)}</span>}
+                    </span>
                 </li>)}</ul>
             </div>}
 

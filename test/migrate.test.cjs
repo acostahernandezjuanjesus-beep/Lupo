@@ -62,7 +62,7 @@ test('an empty database gets schema and seed, recorded as version 0', { skip }, 
                (SELECT count(*)::int FROM supplier_tags) AS tags,
                (SELECT count(*)::int FROM products) AS products,
                (SELECT count(*)::int FROM users) AS users`);
-    assert.deepEqual(n, { tables: 27, categories: 31, tags: 15, products: 0, users: 0 });
+    assert.deepEqual(n, { tables: 30, categories: 31, tags: 15, products: 0, users: 0 });
 
     // the category sequence starts after the explicit ids
     const { rows: [c] } = await pool.query(`INSERT INTO categories (name) VALUES ('Test category') RETURNING id`);
