@@ -2,6 +2,8 @@
 
 Warehouse and tool-crib inventory control — Node.js/PostgreSQL API with a React/Carbon web client designed for both counter PCs and shop-floor phones.
 
+![Lupo admin walkthrough](docs/screenshots/walkthrough.gif)
+
 > **Regional note:** Core inventory, barcode/QR scanning, floor requests, requisitions, suppliers, and user management work anywhere. The optional **Invoices** (Mexican CFDI 4.0) and **Purchase books** (Spanish `.xlsx` headers) modules target Mexican workflows.
 
 ## Features
@@ -14,6 +16,28 @@ Warehouse and tool-crib inventory control — Node.js/PostgreSQL API with a Reac
 - **Purchase books & suppliers:** Import monthly `.xlsx` purchase books (Spanish headers: `FECHA`, `FOLIO`, `MATERIAL`, `CANTIDAD`, `PRECIO`, `PROVEEDOR`), search/suggest/discard catalog links, detect price spikes, and maintain a supplier directory with aliases, contacts, and tags.
 - **Invoices (Mexican CFDI 4.0):** Capture supplier invoices from CFDI XML, SAT QR codes, manual entry, or an optional vision-model paper reader (DeepSeek), with line-by-line stock reconciliation and automatic spend/project classification.
 - **Role-based access & diagnostics:** Scrypt password hashing, revocable server-side sessions, IP/account login throttling, credential audit log, system health diagnostics, and optional backup downloads.
+
+## Screenshots
+
+*All screenshots below are captured from an admin session running on synthetic demo data.*
+
+| Inventory catalog | Product detail & VAT breakdown |
+|---|---|
+| [![Inventory catalog](docs/screenshots/inventory.png)](docs/screenshots/inventory.png) | [![Product detail and VAT breakdown](docs/screenshots/product-detail.png)](docs/screenshots/product-detail.png) |
+
+| Sales material & idle tracking | Requisition grouped by supplier |
+|---|---|
+| [![Sales material tracking](docs/screenshots/material.png)](docs/screenshots/material.png) | [![Requisition grouped by supplier](docs/screenshots/requisition.png)](docs/screenshots/requisition.png) |
+
+| Purchases & catalog coverage | Supplier sheet & purchase frequency |
+|---|---|
+| [![Purchases dashboard](docs/screenshots/purchases.png)](docs/screenshots/purchases.png) | [![Suppliers directory](docs/screenshots/suppliers.png)](docs/screenshots/suppliers.png) |
+
+### Dark & light themes
+
+![Lupo dark and light dashboard themes](docs/screenshots/themes.gif)
+
+Static full-size dashboard captures: [Dark theme](docs/screenshots/home.png) · [Light theme](docs/screenshots/home-light.png)
 
 ## Tech Stack
 
