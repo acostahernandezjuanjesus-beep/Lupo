@@ -13,6 +13,11 @@ updates:
     open-pull-requests-limit: 5
     groups:
       client: { patterns: ['*'], update-types: [minor, patch] }
+    # @carbon/react and @carbon/styles only support Sass 1 (peer sass ^1.33.0). Sass 2 broke the build
+    # in December 2026. Drop this once Carbon supports Sass 2.
+    ignore:
+      - dependency-name: sass
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly, day: monday }
